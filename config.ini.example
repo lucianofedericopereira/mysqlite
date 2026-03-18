@@ -1,0 +1,12 @@
+[server]
+host = 127.0.0.1
+port = 3306
+
+[database]
+path = data.sqlite
+
+[auth]
+# Accept connections with this user/password.
+# Leave password empty to accept any password (recommended for local dev).
+user     = root
+password =

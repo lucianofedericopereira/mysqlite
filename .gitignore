@@ -1,0 +1,41 @@
+# Build output
+mysqlite
+mysqlite.exe
+nimcache/
+
+# Nimble
+.nimble/
+nimbledeps/
+pkgs/
+pkgs2/
+
+# SQLite databases (anywhere in the tree)
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+
+# Local data files (default database + WAL)
+data.*
+
+# Local config (has machine-specific paths/ports)
+config.ini
+
+# Nim test binaries compiled from tests/
+tests/test_translator
+tests/test_translator.exe
+
+# WordPress integration test — downloaded/generated files
+tests/wordpress/wp/
+tests/wordpress/run/
+
+# Claude Code project cache
+.claude/
+
+# Editors / OS
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
