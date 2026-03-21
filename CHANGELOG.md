@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — SQLite driver migration
+
+### Changed
+- **Replaced `db_connector` with `nim-sqlite3-abi`** (`sqlite3_abi >= 3.52.0`):
+  the bundled SQLite amalgamation replaces the system `libsqlite3`, giving
+  reproducible builds with a pinned SQLite version (3.52.0) regardless of the
+  host distro or macOS version.
+- **Compile-time SQLite flags** applied to the amalgamation:
+  `-DSQLITE_ENABLE_FTS5`, `-DSQLITE_ENABLE_RTREE`, `-DSQLITE_THREADSAFE=1`.
+  JSON functions are built-in since SQLite 3.38 and require no flag.
+- **`src/sqlite.nim`** (new) — single import boundary for `sqlite3_abi`; exposes
+  lifecycle procs, parameterised helpers (`execBound`, `queryBound`, `getValue`),
+  and the callback types (`SqliteScalarCb`, `SqliteStepCb`, `SqliteFinalCb`) used
+  by the custom-function layer.
+
+## 0.1.0 — Initial release
 
 ### Added
 - `tests/test_translator.nim` — Nim unit tests for SQL translation (`nimble test`)

@@ -1,1 +1,6 @@
 switch("threads", "on")
+switch("passC", "-DSQLITE_ENABLE_FTS5")
+switch("passC", "-DSQLITE_ENABLE_JSON1")
+switch("passC", "-DSQLITE_ENABLE_RTREE")
+switch("passC", "-DSQLITE_THREADSAFE=1")
+switch("passL", "-lm")

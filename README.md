@@ -25,7 +25,7 @@ Or directly with nimble:
 nimble build
 ```
 
-Requires Nim ≥ 2.0.0. Dependencies are fetched automatically by nimble.
+Requires Nim ≥ 2.0.0. Dependencies (including the bundled SQLite 3.52.0 amalgamation) are fetched automatically by nimble.
 
 ## Usage
 

@@ -1,7 +1,6 @@
 ## Handles one MySQL client connection: handshake → command loop.
 import std/[asyncnet, asyncdispatch, strutils, strformat, logging, tables, sequtils]
 import ./stats as stats
-import db_connector/db_sqlite
 import ./protocol
 import ./translator
 import ./backend
@@ -152,23 +151,23 @@ proc fakeVar(name: string): string =
 
 proc beginTx(c: Conn) {.async.} =
   if not c.inTransaction:
-    c.b.db.exec(sql"BEGIN")
+    discard c.b.exec("BEGIN")
     c.inTransaction = true
 
 proc commitTx(c: Conn) {.async.} =
   if c.inTransaction:
-    c.b.db.exec(sql"COMMIT")
+    discard c.b.exec("COMMIT")
     c.inTransaction = false
 
 proc rollbackTx(c: Conn) {.async.} =
   if c.inTransaction:
-    c.b.db.exec(sql"ROLLBACK")
+    discard c.b.exec("ROLLBACK")
     c.inTransaction = false
 
 proc autoBegin(c: Conn) =
   ## In autocommit=OFF mode, start a transaction implicitly before each DML.
   if not c.autocommit and not c.inTransaction:
-    c.b.db.exec(sql"BEGIN")
+    discard c.b.exec("BEGIN")
     c.inTransaction = true
 
 # ---------------------------------------------------------------------------
@@ -946,18 +945,18 @@ proc handleAlterModify(c: Conn, sql: string) {.async.} =
   let tmpName   = "_tmp_" & tname
 
   try:
-    c.b.db.exec(db_sqlite.sql("DROP TABLE IF EXISTS `" & tmpName & "`"))
-    c.b.db.exec(db_sqlite.sql(newSchema.replace(tname, tmpName)))
+    discard c.b.exec("DROP TABLE IF EXISTS `" & tmpName & "`")
+    discard c.b.exec(newSchema.replace(tname, tmpName))
     # Copy data (columns that exist in both)
     let oldCols = c.b.tableInfo(tname).mapIt(it.name)
     let copyList = oldCols.join(", ")
-    c.b.db.exec(db_sqlite.sql("INSERT INTO `" & tmpName & "` (" & copyList &
-                               ") SELECT " & copyList & " FROM `" & tname & "`"))
-    c.b.db.exec(db_sqlite.sql("DROP TABLE `" & tname & "`"))
-    c.b.db.exec(db_sqlite.sql("ALTER TABLE `" & tmpName & "` RENAME TO `" & tname & "`"))
+    discard c.b.exec("INSERT INTO `" & tmpName & "` (" & copyList &
+                      ") SELECT " & copyList & " FROM `" & tname & "`")
+    discard c.b.exec("DROP TABLE `" & tname & "`")
+    discard c.b.exec("ALTER TABLE `" & tmpName & "` RENAME TO `" & tname & "`")
     await c.sendOK()
   except DbError as e:
-    try: c.b.db.exec(db_sqlite.sql("DROP TABLE IF EXISTS `" & tmpName & "`"))
+    try: discard c.b.exec("DROP TABLE IF EXISTS `" & tmpName & "`")
     except: discard
     await c.sendMysqlErr(mapSqliteError(e.msg))
 
@@ -1085,8 +1084,8 @@ proc handleSet(c: Conn, sql: string) {.async.} =
     let val = low.replace("set", "").replace("foreign_key_checks", "")
                  .replace("=", "").replace(";", "").strip()
     let on = val notin ["0", "false", "off"]
-    try: c.b.db.exec(db_sqlite.sql(if on: "PRAGMA foreign_keys = ON"
-                                   else: "PRAGMA foreign_keys = OFF"))
+    try: discard c.b.exec(if on: "PRAGMA foreign_keys = ON"
+                          else: "PRAGMA foreign_keys = OFF")
     except: discard
   # SET autocommit = 0/1
   if "autocommit" in low:
@@ -1546,9 +1545,9 @@ proc handleConnection*(sock: AsyncSocket, b: Backend, cfg: Config) {.async.} =
     c.compressed = (caps and CLIENT_COMPRESS) != 0
     info fmt"[{c.id}] Connected: user={user} compress={c.compressed}"
     # Enable case-insensitive LIKE and foreign key enforcement
-    try: c.b.db.exec(db_sqlite.sql("PRAGMA case_sensitive_like = OFF"))
+    try: discard c.b.exec("PRAGMA case_sensitive_like = OFF")
     except: discard
-    try: c.b.db.exec(db_sqlite.sql("PRAGMA foreign_keys = ON"))
+    try: discard c.b.exec("PRAGMA foreign_keys = ON")
     except: discard
     # Auth OK must be sequence number 2: Handshake(0) → ClientAuth(1) → OK(2)
     c.sq = 2
@@ -1628,13 +1627,13 @@ proc handleConnection*(sock: AsyncSocket, b: Backend, cfg: Config) {.async.} =
         let low = dispatchSql.toLowerAscii()
 
         if low.startsWith("savepoint"):
-          c.b.db.exec(db_sqlite.sql(dispatchSql))
+          discard c.b.exec(dispatchSql)
           await c.sendOK()
         elif low.startsWith("release savepoint"):
-          c.b.db.exec(db_sqlite.sql(dispatchSql))
+          discard c.b.exec(dispatchSql)
           await c.sendOK()
         elif low.startsWith("rollback to"):
-          c.b.db.exec(db_sqlite.sql(dispatchSql))
+          discard c.b.exec(dispatchSql)
           await c.sendOK()
         elif low.startsWith("begin") or low == "start transaction":
           await c.beginTx()
@@ -1724,7 +1723,7 @@ proc handleConnection*(sock: AsyncSocket, b: Backend, cfg: Config) {.async.} =
             else:
               let newSchema = srcSchema.replace(q.param, q.table)
               try:
-                c.b.db.exec(db_sqlite.sql(newSchema))
+                discard c.b.exec(newSchema)
                 await c.sendOK()
               except DbError as e:
                 await c.sendMysqlErr(mapSqliteError(e.msg))
@@ -1750,7 +1749,7 @@ proc handleConnection*(sock: AsyncSocket, b: Backend, cfg: Config) {.async.} =
     dec stats.activeConns
     # Roll back any uncommitted transaction on disconnect
     try:
-      if c.inTransaction: c.b.db.exec(sql"ROLLBACK")
+      if c.inTransaction: discard c.b.exec("ROLLBACK")
     except: discard
     sock.close()
     info fmt"[{c.id}] Disconnected"

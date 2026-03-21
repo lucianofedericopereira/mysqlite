@@ -1,6 +1,5 @@
 ## Stored procedure storage + Nim-based interpreter.
 ## Handles CREATE PROCEDURE, DROP PROCEDURE, CALL.
-import db_connector/db_sqlite
 import std/[strutils, tables]
 import ./backend
 
@@ -11,31 +10,31 @@ const MAX_LOOP_ITERS = 10_000
 # ---------------------------------------------------------------------------
 
 proc ensureProcTable*(b: Backend) =
-  b.db.exec(sql"""CREATE TABLE IF NOT EXISTS _mysqlite_procs (
+  discard b.exec("""CREATE TABLE IF NOT EXISTS _mysqlite_procs (
     name  TEXT PRIMARY KEY COLLATE NOCASE,
     params TEXT NOT NULL DEFAULT '',
     body   TEXT NOT NULL DEFAULT ''
   )""")
 
 proc saveProc*(b: Backend, name, params, body: string) =
-  b.db.exec(sql"INSERT OR REPLACE INTO _mysqlite_procs(name,params,body) VALUES(?,?,?)",
-            name.toLowerAscii(), params, body)
+  b.execBound("INSERT OR REPLACE INTO _mysqlite_procs(name,params,body) VALUES(?,?,?)",
+              name.toLowerAscii(), params, body)
 
 proc loadProc*(b: Backend, name: string): tuple[params, body: string] =
-  for row in b.db.rows(sql"SELECT params, body FROM _mysqlite_procs WHERE name=?",
-                        name.toLowerAscii()):
+  for row in b.queryBound("SELECT params, body FROM _mysqlite_procs WHERE name=?",
+                           name.toLowerAscii()):
     return (params: row[0], body: row[1])
   raise newException(ValueError, "PROCEDURE " & name & " does not exist")
 
 proc dropProc*(b: Backend, name: string, ifExists: bool = false) =
-  let count = b.db.getValue(sql"SELECT COUNT(*) FROM _mysqlite_procs WHERE name=?",
-                             name.toLowerAscii())
+  let count = b.getValue("SELECT COUNT(*) FROM _mysqlite_procs WHERE name=?",
+                          name.toLowerAscii())
   if count == "0" and not ifExists:
     raise newException(ValueError, "PROCEDURE " & name & " does not exist")
-  b.db.exec(sql"DELETE FROM _mysqlite_procs WHERE name=?", name.toLowerAscii())
+  b.execBound("DELETE FROM _mysqlite_procs WHERE name=?", name.toLowerAscii())
 
 proc listProcs*(b: Backend): seq[tuple[name, params: string]] =
-  for row in b.db.rows(sql"SELECT name, params FROM _mysqlite_procs ORDER BY name"):
+  for row in b.queryBound("SELECT name, params FROM _mysqlite_procs ORDER BY name"):
     result.add((name: row[0], params: row[1]))
 
 # ---------------------------------------------------------------------------

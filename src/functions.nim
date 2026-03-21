@@ -1,7 +1,6 @@
 ## Registers MySQL-compatible functions into SQLite via create_function.
 {.warning[Deprecated]: off.}
-import db_connector/db_sqlite
-import db_connector/sqlite3 as sq3
+import ./sqlite
 import std/[strutils, math, times, md5, random, strformat, re, json]
 import std/sha1 as sha1lib
 import checksums/sha2 as sha2lib
@@ -12,22 +11,22 @@ import timezones as tzlib
 # ---------------------------------------------------------------------------
 
 type
-  Ctx = sq3.Pcontext
-  Val = sq3.PValue
-  Args = sq3.PValueArg
+  Ctx  = ptr sqlite3_context
+  Val  = ptr sqlite3_value
+  Args = ptr UncheckedArray[ptr sqlite3_value]
 
 proc getStr(v: Val): string =
-  let p = sq3.value_text(v)
+  let p = sqlite3_value_text(v)
   if p == nil: "" else: $p
 
-proc getInt(v: Val): int64 = sq3.value_int64(v)
+proc getInt(v: Val): int64 = sqlite3_value_int64(v)
 
 proc retStr(ctx: Ctx, s: string) =
-  sq3.result_text(ctx, s.cstring, s.len.int32, sq3.SQLITE_TRANSIENT)
+  sqlite3_result_text(ctx, s.cstring, s.len.cint, SQLITE_TRANSIENT)
 
-proc retInt(ctx: Ctx, n: int64) = sq3.result_int64(ctx, n)
-proc retNull(ctx: Ctx) = sq3.result_null(ctx)
-proc retDbl(ctx: Ctx, d: float) = sq3.result_double(ctx, d)
+proc retInt(ctx: Ctx, n: int64) = sqlite3_result_int64(ctx, n)
+proc retNull(ctx: Ctx) = sqlite3_result_null(ctx)
+proc retDbl(ctx: Ctx, d: float) = sqlite3_result_double(ctx, d)
 
 # ---------------------------------------------------------------------------
 # DATE_FORMAT(date, format)
@@ -70,7 +69,7 @@ proc mysqlFmtToNim(fmt: string): string =
     inc i
   r
 
-proc cbDateFormat(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDateFormat(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let date = getStr(argv[0])
   let fmt  = getStr(argv[1])
@@ -92,7 +91,7 @@ proc cbDateFormat(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # SUBSTRING_INDEX(str, delim, count)
 # ---------------------------------------------------------------------------
 
-proc cbSubstringIndex(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSubstringIndex(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 3: retNull(ctx); return
   let s     = getStr(argv[0])
   let delim = getStr(argv[1])
@@ -120,7 +119,7 @@ proc cbSubstringIndex(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # FIND_IN_SET(str, strlist)
 # ---------------------------------------------------------------------------
 
-proc cbFindInSet(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbFindInSet(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let needle = getStr(argv[0])
   let parts  = getStr(argv[1]).split(',')
@@ -132,7 +131,7 @@ proc cbFindInSet(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # FIELD(val, v1, v2, ...)
 # ---------------------------------------------------------------------------
 
-proc cbField(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbField(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retInt(ctx, 0); return
   let needle = getStr(argv[0])
   for i in 1 ..< argc:
@@ -143,7 +142,7 @@ proc cbField(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # FROM_UNIXTIME(ts [, format])
 # ---------------------------------------------------------------------------
 
-proc cbFromUnixtime(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbFromUnixtime(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   let ts = getInt(argv[0])
   let dt = fromUnix(ts).local()
@@ -153,7 +152,7 @@ proc cbFromUnixtime(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # UNIX_TIMESTAMP([date])
 # ---------------------------------------------------------------------------
 
-proc cbUnixTimestamp(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbUnixTimestamp(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc == 0: retInt(ctx, getTime().toUnix()); return
   let s = getStr(argv[0])
   if s == "": retNull(ctx); return
@@ -168,7 +167,7 @@ proc cbUnixTimestamp(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # DATEDIFF(date1, date2)
 # ---------------------------------------------------------------------------
 
-proc cbDatediff(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDatediff(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   try:
     let d1 = parse(getStr(argv[0]), "yyyy-MM-dd")
@@ -180,7 +179,7 @@ proc cbDatediff(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # LPAD / RPAD
 # ---------------------------------------------------------------------------
 
-proc cbLpad(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbLpad(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 3: retNull(ctx); return
   let s = getStr(argv[0]); let n = int(getInt(argv[1])); let pad = getStr(argv[2])
   if pad == "" or n <= s.len: retStr(ctx, s[0 ..< min(n, s.len)]); return
@@ -188,7 +187,7 @@ proc cbLpad(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
   while r.len + s.len < n: r.add(pad)
   retStr(ctx, r[r.len - (n - s.len) .. ^1] & s)
 
-proc cbRpad(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRpad(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 3: retNull(ctx); return
   let s = getStr(argv[0]); let n = int(getInt(argv[1])); let pad = getStr(argv[2])
   if pad == "" or n <= s.len: retStr(ctx, s[0 ..< min(n, s.len)]); return
@@ -200,15 +199,15 @@ proc cbRpad(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # MD5 / REPEAT / STRCMP
 # ---------------------------------------------------------------------------
 
-proc cbMd5(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbMd5(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retStr(ctx, getMD5(getStr(argv[0])))
 
-proc cbRepeat(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRepeat(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   retStr(ctx, getStr(argv[0]).repeat(max(0, int(getInt(argv[1])))))
 
-proc cbStrcmp(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbStrcmp(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let a = getStr(argv[0]); let b = getStr(argv[1])
   retInt(ctx, if a < b: -1 elif a > b: 1 else: 0)
@@ -217,7 +216,7 @@ proc cbStrcmp(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # TIMESTAMPDIFF(unit, date1, date2)
 # ---------------------------------------------------------------------------
 
-proc cbTimestampdiff(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbTimestampdiff(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 3: retNull(ctx); return
   let unit = getStr(argv[0]).toUpperAscii()
   try:
@@ -254,7 +253,7 @@ proc parseTzArg(name: string): Timezone =
   try:   return tzlib.tz(n)
   except: return utc()
 
-proc cbConvertTz(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbConvertTz(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## CONVERT_TZ(dt, from_tz, to_tz) — convert datetime between timezones.
   if argc < 3: retNull(ctx); return
   let dtStr  = getStr(argv[0])
@@ -269,22 +268,22 @@ proc cbConvertTz(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     retNull(ctx)
 
 # MySQL metadata functions (no args)
-proc cbVersion(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbVersion(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retStr(ctx, "8.0.32-mysqlite")
 
-proc cbDatabase(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDatabase(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retStr(ctx, "mysqlite")
 
-proc cbUser(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbUser(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retStr(ctx, "root@localhost")
 
-proc cbConnId(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbConnId(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 1)
 
-proc cbRowCount(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRowCount(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 0)
 
-proc cbLastInsertId(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbLastInsertId(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 0)
 
 # ---------------------------------------------------------------------------
@@ -348,7 +347,7 @@ proc jsonMergePatchImpl(target, patch: JsonNode): JsonNode =
 # JSON_UNQUOTE(val) — strip JSON string quotes
 # ---------------------------------------------------------------------------
 
-proc cbJsonUnquote(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbJsonUnquote(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   let s = getStr(argv[0])
   try:
@@ -364,7 +363,7 @@ proc cbJsonUnquote(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # JSON_CONTAINS(target, candidate [, path])
 # ---------------------------------------------------------------------------
 
-proc cbJsonContains(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbJsonContains(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## JSON_CONTAINS(target, candidate [, path])
   if argc < 2: retNull(ctx); return
   try:
@@ -381,7 +380,7 @@ proc cbJsonContains(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # JSON_CONTAINS_PATH(doc, one_or_all, path, ...) → 0/1
 # ---------------------------------------------------------------------------
 
-proc cbJsonContainsPath(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbJsonContainsPath(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## JSON_CONTAINS_PATH(doc, 'one'|'all', path [, path ...])
   if argc < 3: retNull(ctx); return
   try:
@@ -414,7 +413,7 @@ proc jsonDepthImpl(node: JsonNode): int =
     result = 1 + maxChild
   else: result = 1
 
-proc cbJsonDepth(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbJsonDepth(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   try:
     let node = parseJson(getStr(argv[0]))
@@ -425,7 +424,7 @@ proc cbJsonDepth(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # JSON_LENGTH(doc [, path]) — array length or object key count
 # ---------------------------------------------------------------------------
 
-proc cbJsonLength(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbJsonLength(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## JSON_LENGTH(doc [, path]) — array length or object key count
   if argc < 1: retNull(ctx); return
   try:
@@ -444,7 +443,7 @@ proc cbJsonLength(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # JSON_MERGE_PATCH(doc1, doc2) — simplified: doc2 wins at top level
 # ---------------------------------------------------------------------------
 
-proc cbJsonMergePatch(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbJsonMergePatch(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## JSON_MERGE_PATCH(doc1, doc2 [, ...]) — RFC 7396 merge patch
   if argc < 2: retNull(ctx); return
   try:
@@ -459,7 +458,7 @@ proc cbJsonMergePatch(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # JSON_KEYS(doc) — return array of keys for a JSON object
 # ---------------------------------------------------------------------------
 
-proc cbJsonKeys(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbJsonKeys(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## JSON_KEYS(doc [, path]) — return array of top-level keys
   if argc < 1: retNull(ctx); return
   try:
@@ -478,7 +477,7 @@ proc cbJsonKeys(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # UUID() — random UUID v4
 # ---------------------------------------------------------------------------
 
-proc cbUUID(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbUUID(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   var b: array[16, uint8]
   for i in 0..15: b[i] = uint8(rand(255))
   b[6] = (b[6] and 0x0F) or 0x40   # version 4
@@ -492,14 +491,14 @@ proc cbUUID(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # SLEEP(n) — no-op, return 0
 # ---------------------------------------------------------------------------
 
-proc cbSleep(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSleep(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 0)
 
 # ---------------------------------------------------------------------------
 # RAND([seed]) — float 0.0–1.0
 # ---------------------------------------------------------------------------
 
-proc cbRand(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRand(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc >= 1: randomize(getInt(argv[0]))
   retDbl(ctx, rand(1.0))
 
@@ -507,45 +506,45 @@ proc cbRand(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # ANY_VALUE(expr) — MySQL 5.7+ GROUP BY relaxation, return as-is
 # ---------------------------------------------------------------------------
 
-proc cbAnyValue(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbAnyValue(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
-  case sq3.value_type(argv[0])
-  of sq3.SQLITE_INTEGER: retInt(ctx, getInt(argv[0]))
-  of sq3.SQLITE_FLOAT:   retDbl(ctx, sq3.value_double(argv[0]))
-  of sq3.SQLITE_NULL:    retNull(ctx)
+  case sqlite3_value_type(argv[0])
+  of SQLITE_INTEGER: retInt(ctx, getInt(argv[0]))
+  of SQLITE_FLOAT:   retDbl(ctx, sqlite3_value_double(argv[0]))
+  of SQLITE_NULL:    retNull(ctx)
   else:                  retStr(ctx, getStr(argv[0]))
 
 # ---------------------------------------------------------------------------
 # String functions
 # ---------------------------------------------------------------------------
 
-proc cbConcat(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbConcat(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   var r = ""
   for i in 0 ..< argc: r.add(getStr(argv[i]))
   retStr(ctx, r)
 
-proc cbConcatWs(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbConcatWs(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   let sep = getStr(argv[0])
   var parts: seq[string]
   for i in 1 ..< argc: parts.add(getStr(argv[i]))
   retStr(ctx, parts.join(sep))
 
-proc cbLeft(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbLeft(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let s = getStr(argv[0]); let n = max(0, int(getInt(argv[1])))
   retStr(ctx, s[0 ..< min(n, s.len)])
 
-proc cbRight(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRight(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let s = getStr(argv[0]); let n = max(0, int(getInt(argv[1])))
   retStr(ctx, s[max(0, s.len - n) .. ^1])
 
-proc cbCharLength(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbCharLength(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retInt(ctx, int64(getStr(argv[0]).len))
 
-proc cbLocate(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbLocate(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## LOCATE(substr, str [, pos]) — 1-based, 0 if not found
   if argc < 2: retNull(ctx); return
   let sub  = getStr(argv[0]).toLowerAscii()
@@ -554,21 +553,21 @@ proc cbLocate(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
   let idx     = s.find(sub, startAt)
   retInt(ctx, if idx >= 0: int64(idx + 1) else: 0)
 
-proc cbReverse(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbReverse(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   var r = getStr(argv[0])
   for i in 0 ..< r.len div 2:
     swap(r[i], r[r.len - 1 - i])
   retStr(ctx, r)
 
-proc cbSpace(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSpace(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retStr(ctx, " ".repeat(max(0, int(getInt(argv[0])))))
 
-proc cbFormat(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbFormat(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## FORMAT(number, decimals) — returns formatted string with commas
   if argc < 2: retNull(ctx); return
-  let x = sq3.value_double(argv[0])
+  let x = sqlite3_value_double(argv[0])
   let d = max(0, int(getInt(argv[1])))
   let rounded = formatFloat(x, ffDecimal, d)
   # Add thousands separator
@@ -588,58 +587,58 @@ proc cbFormat(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # Date/time extraction functions
 # ---------------------------------------------------------------------------
 
-proc cbYear(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbYear(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   let s = getStr(argv[0])
   if s.len >= 4:
     try: retInt(ctx, parseInt(s[0..3])) except: retNull(ctx)
   else: retNull(ctx)
 
-proc cbMonth(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbMonth(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   let s = getStr(argv[0])
   if s.len >= 7:
     try: retInt(ctx, parseInt(s[5..6])) except: retNull(ctx)
   else: retNull(ctx)
 
-proc cbDay(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDay(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   let s = getStr(argv[0])
   if s.len >= 10:
     try: retInt(ctx, parseInt(s[8..9])) except: retNull(ctx)
   else: retNull(ctx)
 
-proc cbHour(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbHour(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   let s = getStr(argv[0])
   let t = if " " in s: s.split(" ")[1] else: s
   if t.len >= 2:
     try: retInt(ctx, parseInt(t[0..1])) except: retNull(ctx)
   else: retNull(ctx)
 
-proc cbMinute(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbMinute(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   let s = getStr(argv[0])
   let t = if " " in s: s.split(" ")[1] else: s
   if t.len >= 5:
     try: retInt(ctx, parseInt(t[3..4])) except: retNull(ctx)
   else: retNull(ctx)
 
-proc cbSecond(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSecond(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   let s = getStr(argv[0])
   let t = if " " in s: s.split(" ")[1] else: s
   if t.len >= 8:
     try: retInt(ctx, parseInt(t[6..7])) except: retNull(ctx)
   else: retNull(ctx)
 
-proc cbDatePart(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDatePart(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## DATE(datetime) — extract date part
   let s = getStr(argv[0])
   let spaceAt = s.find(' ')
   retStr(ctx, if spaceAt >= 0: s[0 ..< spaceAt] else: s)
 
-proc cbTimePart(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbTimePart(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## TIME(datetime) — extract time part
   let s = getStr(argv[0])
   let spaceAt = s.find(' ')
   retStr(ctx, if spaceAt >= 0: s[spaceAt + 1 .. ^1] else: s)
 
-proc cbWeek(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbWeek(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## WEEK(date [, mode]) — simplified: ISO week number
   let s = getStr(argv[0])
   try:
@@ -647,7 +646,7 @@ proc cbWeek(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     retInt(ctx, int64(dt.yearday div 7))
   except: retNull(ctx)
 
-proc cbQuarter(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbQuarter(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   let s = getStr(argv[0])
   if s.len >= 7:
     try:
@@ -656,14 +655,14 @@ proc cbQuarter(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     except: retNull(ctx)
   else: retNull(ctx)
 
-proc cbDayOfWeek(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDayOfWeek(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## DAYOFWEEK: 1=Sunday ... 7=Saturday
   try:
     let dt = parse(getStr(argv[0])[0..9], "yyyy-MM-dd")
     retInt(ctx, int64(dt.weekday.ord + 2) mod 7 + 1)
   except: retNull(ctx)
 
-proc cbDayOfYear(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDayOfYear(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   try:
     let dt = parse(getStr(argv[0])[0..9], "yyyy-MM-dd")
     retInt(ctx, int64(dt.yearday))
@@ -673,10 +672,10 @@ proc cbDayOfYear(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # Math extras
 # ---------------------------------------------------------------------------
 
-proc cbTruncateMath(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbTruncateMath(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## TRUNCATE(x, d) — truncate to d decimal places (not TRUNCATE TABLE)
   if argc < 2: retNull(ctx); return
-  let x = sq3.value_double(argv[0])
+  let x = sqlite3_value_double(argv[0])
   let d = int(getInt(argv[1]))
   let factor = pow(10.0, float(d))
   retDbl(ctx, trunc(x * factor) / factor)
@@ -689,36 +688,36 @@ proc cbTruncateMath(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # Math extras: MOD, SIGN, LOG2, DEGREES, RADIANS
 # ---------------------------------------------------------------------------
 
-proc cbMod(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbMod(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let b = getInt(argv[1])
   if b == 0: retNull(ctx); return
   retInt(ctx, getInt(argv[0]) mod b)
 
-proc cbSign(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSign(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
-  let v = sq3.value_double(argv[0])
+  let v = sqlite3_value_double(argv[0])
   retInt(ctx, if v > 0: 1 elif v < 0: -1 else: 0)
 
-proc cbLog2(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbLog2(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
-  let v = sq3.value_double(argv[0])
+  let v = sqlite3_value_double(argv[0])
   if v <= 0: retNull(ctx); return
   retDbl(ctx, log2(v))
 
-proc cbDegrees(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbDegrees(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
-  retDbl(ctx, sq3.value_double(argv[0]) * 180.0 / PI)
+  retDbl(ctx, sqlite3_value_double(argv[0]) * 180.0 / PI)
 
-proc cbRadians(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRadians(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
-  retDbl(ctx, sq3.value_double(argv[0]) * PI / 180.0)
+  retDbl(ctx, sqlite3_value_double(argv[0]) * PI / 180.0)
 
 # ---------------------------------------------------------------------------
 # Date extras: TO_DAYS, FROM_DAYS, PERIOD_ADD, PERIOD_DIFF, MICROSECOND
 # ---------------------------------------------------------------------------
 
-proc cbToDays(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbToDays(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## TO_DAYS(date) — days since year 0 (MySQL epoch)
   if argc < 1: retNull(ctx); return
   let s = getStr(argv[0])
@@ -728,7 +727,7 @@ proc cbToDays(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     retInt(ctx, int64((dt.toTime() - base.toTime()).inDays()) + 366)
   except: retNull(ctx)
 
-proc cbFromDays(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbFromDays(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## FROM_DAYS(n) — date from days since year 0
   if argc < 1: retNull(ctx); return
   let n = getInt(argv[0]) - 366
@@ -738,7 +737,7 @@ proc cbFromDays(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     retStr(ctx, dt.format("yyyy-MM-dd"))
   except: retNull(ctx)
 
-proc cbPeriodAdd(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbPeriodAdd(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## PERIOD_ADD(P, N) — add N months to period YYMM or YYYYMM, return YYYYMM
   if argc < 2: retNull(ctx); return
   try:
@@ -750,7 +749,7 @@ proc cbPeriodAdd(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     retInt(ctx, int64((total div 12) * 100 + (total mod 12) + 1))
   except: retNull(ctx)
 
-proc cbPeriodDiff(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbPeriodDiff(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## PERIOD_DIFF(P1, P2) — months between two YYYYMM periods
   if argc < 2: retNull(ctx); return
   proc toMonths(p: int): int =
@@ -758,21 +757,21 @@ proc cbPeriodDiff(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     yr * 12 + (p mod 100)
   retInt(ctx, int64(toMonths(int(getInt(argv[0]))) - toMonths(int(getInt(argv[1])))))
 
-proc cbMicrosecond(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbMicrosecond(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 0)   # SQLite datetime has no sub-second precision
 
 # ---------------------------------------------------------------------------
 # String extras: ELT, CHAR, BIN, OCT, CONV
 # ---------------------------------------------------------------------------
 
-proc cbElt(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbElt(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## ELT(n, s1, s2, ...) — return n-th string (1-based)
   if argc < 2: retNull(ctx); return
   let n = int(getInt(argv[0]))
   if n < 1 or n >= argc: retNull(ctx); return
   retStr(ctx, getStr(argv[n]))
 
-proc cbCharFn(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbCharFn(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## CHAR(n, ...) — character(s) from ASCII codes
   var r = ""
   for i in 0 ..< argc:
@@ -780,15 +779,15 @@ proc cbCharFn(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     r.add(chr(c))
   retStr(ctx, r)
 
-proc cbBin(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbBin(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retStr(ctx, toBin(getInt(argv[0]), 1))
 
-proc cbOct(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbOct(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retStr(ctx, toOct(getInt(argv[0]), 1))
 
-proc cbConv(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbConv(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## CONV(n, from_base, to_base)
   if argc < 3: retNull(ctx); return
   let s    = getStr(argv[0]).strip()
@@ -818,7 +817,7 @@ proc cbConv(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # Network / Crypto stubs: INET_ATON, INET_NTOA, SHA1, SHA2
 # ---------------------------------------------------------------------------
 
-proc cbInetAton(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbInetAton(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   let parts = getStr(argv[0]).split('.')
   if parts.len != 4: retNull(ctx); return
@@ -828,16 +827,16 @@ proc cbInetAton(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
     retInt(ctx, int64(n))
   except: retNull(ctx)
 
-proc cbInetNtoa(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbInetNtoa(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   let n = getInt(argv[0])
   retStr(ctx, fmt"{(n shr 24) and 0xFF}.{(n shr 16) and 0xFF}.{(n shr 8) and 0xFF}.{n and 0xFF}")
 
-proc cbSha1(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSha1(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retStr(ctx, toLowerAscii($sha1lib.secureHash(getStr(argv[0]))))
 
-proc cbSha2(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSha2(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## SHA2(str, bits) — proper SHA-224/256/384/512 via checksums package.
   if argc < 2: retNull(ctx); return
   let s    = getStr(argv[0])
@@ -853,15 +852,15 @@ proc cbSha2(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # ISNULL(x) — returns 1 if x IS NULL, else 0
 # ---------------------------------------------------------------------------
 
-proc cbIsNull(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbIsNull(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
-  retInt(ctx, if sq3.value_type(argv[0]) == sq3.SQLITE_NULL: 1 else: 0)
+  retInt(ctx, if sqlite3_value_type(argv[0]) == SQLITE_NULL: 1 else: 0)
 
 # ---------------------------------------------------------------------------
 # TIMESTAMPADD(unit, n, datetime)
 # ---------------------------------------------------------------------------
 
-proc cbTimestampadd(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbTimestampadd(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 3: retNull(ctx); return
   let unit  = getStr(argv[0]).toUpperAscii()
   let n     = getInt(argv[1])
@@ -903,14 +902,14 @@ proc cbTimestampadd(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # WEIGHT_STRING(str) — stub, returns NULL (MySQL internal, used by some tools)
 # ---------------------------------------------------------------------------
 
-proc cbWeightString(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbWeightString(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retNull(ctx)
 
 # ---------------------------------------------------------------------------
 # REGEXP_LIKE(str, pattern [, flags]) — uses std/re (system PCRE)
 # ---------------------------------------------------------------------------
 
-proc cbRegexpLike(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRegexpLike(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let s       = getStr(argv[0])
   let pattern = getStr(argv[1])
@@ -928,7 +927,7 @@ proc cbRegexpLike(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # REGEXP operator support — SQLite calls regexp(pattern, str) for x REGEXP y
 # ---------------------------------------------------------------------------
 
-proc cbRegexp(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbRegexp(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   ## SQLite's REGEXP operator: `x REGEXP y` → `regexp(y, x)` (pattern, str).
   ## MySQL REGEXP is case-insensitive by default.
   if argc < 2: retNull(ctx); return
@@ -949,11 +948,11 @@ type AggWelford {.pure.} = object
   mean:  float64
   m2:    float64
 
-proc stepWelford(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
-  if sq3.value_type(argv[0]) == sq3.SQLITE_NULL: return
-  let agg = cast[ptr AggWelford](sq3.aggregate_context(ctx, sizeof(AggWelford).cint))
+proc stepWelford(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
+  if sqlite3_value_type(argv[0]) == SQLITE_NULL: return
+  let agg = cast[ptr AggWelford](sqlite3_aggregate_context(ctx, sizeof(AggWelford).cint))
   if agg == nil: return
-  let x      = sq3.value_double(argv[0])
+  let x      = sqlite3_value_double(argv[0])
   agg.count += 1
   let delta  = x - agg.mean
   agg.mean  += delta / float64(agg.count)
@@ -961,22 +960,22 @@ proc stepWelford(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
   agg.m2    += delta * delta2
 
 proc finalVarPop(ctx: Ctx) {.cdecl.} =
-  let agg = cast[ptr AggWelford](sq3.aggregate_context(ctx, 0))
+  let agg = cast[ptr AggWelford](sqlite3_aggregate_context(ctx, 0))
   if agg == nil or agg.count < 1: retNull(ctx); return
   retDbl(ctx, agg.m2 / float64(agg.count))
 
 proc finalVarSamp(ctx: Ctx) {.cdecl.} =
-  let agg = cast[ptr AggWelford](sq3.aggregate_context(ctx, 0))
+  let agg = cast[ptr AggWelford](sqlite3_aggregate_context(ctx, 0))
   if agg == nil or agg.count < 2: retNull(ctx); return
   retDbl(ctx, agg.m2 / float64(agg.count - 1))
 
 proc finalStddevPop(ctx: Ctx) {.cdecl.} =
-  let agg = cast[ptr AggWelford](sq3.aggregate_context(ctx, 0))
+  let agg = cast[ptr AggWelford](sqlite3_aggregate_context(ctx, 0))
   if agg == nil or agg.count < 1: retNull(ctx); return
   retDbl(ctx, sqrt(agg.m2 / float64(agg.count)))
 
 proc finalStddevSamp(ctx: Ctx) {.cdecl.} =
-  let agg = cast[ptr AggWelford](sq3.aggregate_context(ctx, 0))
+  let agg = cast[ptr AggWelford](sqlite3_aggregate_context(ctx, 0))
   if agg == nil or agg.count < 2: retNull(ctx); return
   retDbl(ctx, sqrt(agg.m2 / float64(agg.count - 1)))
 
@@ -984,55 +983,55 @@ proc finalStddevSamp(ctx: Ctx) {.cdecl.} =
 # GREATEST / LEAST — variadic, NULL-propagating
 # ---------------------------------------------------------------------------
 
-proc cbGreatest(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbGreatest(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   for i in 0 ..< argc:
-    if sq3.value_type(argv[i]) == sq3.SQLITE_NULL: retNull(ctx); return
+    if sqlite3_value_type(argv[i]) == SQLITE_NULL: retNull(ctx); return
   var best = 0
   for i in 1 ..< argc:
-    case sq3.value_type(argv[best])
-    of sq3.SQLITE_INTEGER, sq3.SQLITE_FLOAT:
-      if sq3.value_double(argv[i]) > sq3.value_double(argv[best]): best = i
+    case sqlite3_value_type(argv[best])
+    of SQLITE_INTEGER, SQLITE_FLOAT:
+      if sqlite3_value_double(argv[i]) > sqlite3_value_double(argv[best]): best = i
     else:
       if getStr(argv[i]) > getStr(argv[best]): best = i
-  case sq3.value_type(argv[best])
-  of sq3.SQLITE_INTEGER: retInt(ctx, getInt(argv[best]))
-  of sq3.SQLITE_FLOAT:   retDbl(ctx, sq3.value_double(argv[best]))
+  case sqlite3_value_type(argv[best])
+  of SQLITE_INTEGER: retInt(ctx, getInt(argv[best]))
+  of SQLITE_FLOAT:   retDbl(ctx, sqlite3_value_double(argv[best]))
   else:                  retStr(ctx, getStr(argv[best]))
 
-proc cbLeast(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbLeast(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   for i in 0 ..< argc:
-    if sq3.value_type(argv[i]) == sq3.SQLITE_NULL: retNull(ctx); return
+    if sqlite3_value_type(argv[i]) == SQLITE_NULL: retNull(ctx); return
   var best = 0
   for i in 1 ..< argc:
-    case sq3.value_type(argv[best])
-    of sq3.SQLITE_INTEGER, sq3.SQLITE_FLOAT:
-      if sq3.value_double(argv[i]) < sq3.value_double(argv[best]): best = i
+    case sqlite3_value_type(argv[best])
+    of SQLITE_INTEGER, SQLITE_FLOAT:
+      if sqlite3_value_double(argv[i]) < sqlite3_value_double(argv[best]): best = i
     else:
       if getStr(argv[i]) < getStr(argv[best]): best = i
-  case sq3.value_type(argv[best])
-  of sq3.SQLITE_INTEGER: retInt(ctx, getInt(argv[best]))
-  of sq3.SQLITE_FLOAT:   retDbl(ctx, sq3.value_double(argv[best]))
+  case sqlite3_value_type(argv[best])
+  of SQLITE_INTEGER: retInt(ctx, getInt(argv[best]))
+  of SQLITE_FLOAT:   retDbl(ctx, sqlite3_value_double(argv[best]))
   else:                  retStr(ctx, getStr(argv[best]))
 
-proc cbGetLock(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbGetLock(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 1)   # always succeeds (single-process, no real locking needed)
 
-proc cbReleaseLock(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbReleaseLock(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 1)   # 1 = lock was held and released
 
-proc cbIsFreeLock(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbIsFreeLock(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retInt(ctx, 1)   # always free
 
-proc cbIsUsedLock(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbIsUsedLock(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   retNull(ctx)     # NULL = not held by any connection
 
 # ---------------------------------------------------------------------------
 # STR_TO_DATE(str, format)
 # ---------------------------------------------------------------------------
 
-proc cbStrToDate(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbStrToDate(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let s   = getStr(argv[0])
   let fmt = getStr(argv[1])
@@ -1053,7 +1052,7 @@ proc cbStrToDate(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # LAST_DAY(date) — last day of the month
 # ---------------------------------------------------------------------------
 
-proc cbLastDay(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbLastDay(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   let s = getStr(argv[0])
   try:
@@ -1070,7 +1069,7 @@ proc cbLastDay(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
 # MAKEDATE(year, dayofyear) / MAKETIME(h, m, s)
 # ---------------------------------------------------------------------------
 
-proc cbMakedate(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbMakedate(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let year = int(getInt(argv[0]))
   let doy  = int(getInt(argv[1]))
@@ -1082,7 +1081,7 @@ proc cbMakedate(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
   except:
     retNull(ctx)
 
-proc cbMaketime(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbMaketime(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 3: retNull(ctx); return
   let h = int(getInt(argv[0]))
   let m = int(getInt(argv[1]))
@@ -1112,15 +1111,15 @@ proc secsToTimeStr(secs: int64): string =
   let r    = fmt"{h:02}:{m:02}:{s:02}"
   if neg: "-" & r else: r
 
-proc cbTimeToSec(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbTimeToSec(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retInt(ctx, timeToSecs(getStr(argv[0])))
 
-proc cbSecToTime(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbSecToTime(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 1: retNull(ctx); return
   retStr(ctx, secsToTimeStr(getInt(argv[0])))
 
-proc cbTimediff(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbTimediff(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let s1 = getStr(argv[0])
   let s2 = getStr(argv[1])
@@ -1129,7 +1128,7 @@ proc cbTimediff(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
   let t2 = if " " in s2: s2.split(" ")[1] else: s2
   retStr(ctx, secsToTimeStr(timeToSecs(t1) - timeToSecs(t2)))
 
-proc cbAddtime(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
+proc cbAddtime(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
   if argc < 2: retNull(ctx); return
   let base = getStr(argv[0])
   let tstr = getStr(argv[1])
@@ -1154,44 +1153,44 @@ type AggBits {.pure.} = object
   val:  int64
   init: int32   ## 0 = no rows seen yet
 
-proc stepBitAnd(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
-  if sq3.value_type(argv[0]) == sq3.SQLITE_NULL: return
-  let agg = cast[ptr AggBits](sq3.aggregate_context(ctx, sizeof(AggBits).cint))
+proc stepBitAnd(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
+  if sqlite3_value_type(argv[0]) == SQLITE_NULL: return
+  let agg = cast[ptr AggBits](sqlite3_aggregate_context(ctx, sizeof(AggBits).cint))
   if agg == nil: return
   if agg.init == 0: agg.val = -1'i64; agg.init = 1
   agg.val = agg.val and getInt(argv[0])
 
 proc finalBitAnd(ctx: Ctx) {.cdecl.} =
-  let agg = cast[ptr AggBits](sq3.aggregate_context(ctx, 0))
+  let agg = cast[ptr AggBits](sqlite3_aggregate_context(ctx, 0))
   retInt(ctx, if agg != nil and agg.init != 0: agg.val else: -1'i64)
 
-proc stepBitOr(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
-  if sq3.value_type(argv[0]) == sq3.SQLITE_NULL: return
-  let agg = cast[ptr AggBits](sq3.aggregate_context(ctx, sizeof(AggBits).cint))
+proc stepBitOr(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
+  if sqlite3_value_type(argv[0]) == SQLITE_NULL: return
+  let agg = cast[ptr AggBits](sqlite3_aggregate_context(ctx, sizeof(AggBits).cint))
   if agg == nil: return
   agg.val = agg.val or getInt(argv[0])
 
 proc finalBitOr(ctx: Ctx) {.cdecl.} =
-  let agg = cast[ptr AggBits](sq3.aggregate_context(ctx, 0))
+  let agg = cast[ptr AggBits](sqlite3_aggregate_context(ctx, 0))
   retInt(ctx, if agg != nil: agg.val else: 0)
 
-proc stepBitXor(ctx: Ctx, argc: int32, argv: Args) {.cdecl.} =
-  if sq3.value_type(argv[0]) == sq3.SQLITE_NULL: return
-  let agg = cast[ptr AggBits](sq3.aggregate_context(ctx, sizeof(AggBits).cint))
+proc stepBitXor(ctx: Ctx, argc: cint, argv: Args) {.cdecl.} =
+  if sqlite3_value_type(argv[0]) == SQLITE_NULL: return
+  let agg = cast[ptr AggBits](sqlite3_aggregate_context(ctx, sizeof(AggBits).cint))
   if agg == nil: return
   agg.val = agg.val xor getInt(argv[0])
 
 proc finalBitXor(ctx: Ctx) {.cdecl.} =
-  let agg = cast[ptr AggBits](sq3.aggregate_context(ctx, 0))
+  let agg = cast[ptr AggBits](sqlite3_aggregate_context(ctx, 0))
   retInt(ctx, if agg != nil: agg.val else: 0)
 
 # ---------------------------------------------------------------------------
 # Registration
 # ---------------------------------------------------------------------------
 
-type RegEntry = tuple[name: string, nArg: int32, cb: sq3.Create_function_func_func]
+type RegEntry = tuple[name: string, nArg: cint, cb: SqliteScalarCb]
 
-proc registerAll*(db: DbConn) =
+proc registerAll*(db: ptr sqlite3) =
   let entries: seq[RegEntry] = @[
     ("DATE_FORMAT",      2,  cbDateFormat),
     ("SUBSTRING_INDEX",  3,  cbSubstringIndex),
@@ -1303,14 +1302,12 @@ proc registerAll*(db: DbConn) =
     ("regexp",            2,  cbRegexp),
   ]
   for e in entries:
-    discard sq3.create_function(db, e.name.cstring, e.nArg,
-                                sq3.SQLITE_UTF8 or sq3.SQLITE_DETERMINISTIC,
-                                nil, e.cb, nil, nil)
+    registerFunction(db, e.name, e.nArg, e.cb)
 
   # Aggregate functions (step + finalize, no scalar func)
-  type AggEntry = tuple[name: string, nArg: int32,
-                        step:  sq3.Create_function_step_func,
-                        final: sq3.Create_function_final_func]
+  type AggEntry = tuple[name: string, nArg: cint,
+                        step:  SqliteStepCb,
+                        final: SqliteFinalCb]
   let aggEntries: seq[AggEntry] = @[
     ("BIT_AND",      1, stepBitAnd,   finalBitAnd),
     ("BIT_OR",       1, stepBitOr,    finalBitOr),
@@ -1325,6 +1322,4 @@ proc registerAll*(db: DbConn) =
     ("STD",          1, stepWelford,  finalStddevPop),
   ]
   for e in aggEntries:
-    discard sq3.create_function(db, e.name.cstring, e.nArg,
-                                sq3.SQLITE_UTF8,
-                                nil, nil, e.step, e.final)
+    registerAggregate(db, e.name, e.nArg, e.step, e.final)

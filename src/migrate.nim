@@ -1,7 +1,6 @@
 ## Import / Export between SQLite and MySQL.
 ## Build with -d:withMysql to enable MySQL import/export.
 ## Plain SQL dump/restore always available without extra deps.
-import db_connector/db_sqlite
 import std/[strutils, uri, logging]
 import ./backend
 import ./translator
@@ -41,10 +40,10 @@ proc dumpToSql*(b: Backend, outFile: string) =
   f.writeLine("-- mysqlite dump")
   f.writeLine("PRAGMA foreign_keys=OFF;")
   f.writeLine("BEGIN;")
-  for row in b.db.rows(sql"SELECT sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL ORDER BY name"):
+  for row in b.query("SELECT sql FROM sqlite_master WHERE type='table' AND sql IS NOT NULL ORDER BY name").rows:
     f.writeLine(row[0] & ";")
   for tbl in b.tableList():
-    for row in b.db.rows(db_sqlite.sql("SELECT * FROM \"" & tbl & "\"")):
+    for row in b.query("SELECT * FROM \"" & tbl & "\"").rows:
       var vals: seq[string]
       for v in row:
         if v == "": vals.add("NULL")
@@ -128,12 +127,10 @@ when defined(withMysql):
       except Exception as e:
         warn "Could not create table " & tbl & ": " & e.msg
         continue
-      var cols: DbColumns
       var count = 0
-      for row in b.db.instantRows(cols, db_sqlite.sql("SELECT * FROM \"" & tbl & "\"")):
+      for row in b.query("SELECT * FROM \"" & tbl & "\"").rows:
         var vals: seq[string]
-        for i in 0..<row.len:
-          let v = row[i]
+        for v in row:
           if v == "": vals.add("NULL")
           else: vals.add("'" & v.replace("'", "''") & "'")
         try:
@@ -165,8 +162,8 @@ when defined(withMysql):
         schema = schema.replace(re"(?i)\bTIMESTAMP\b", "TEXT")
         schema = schema.replace(re",\s*\)", "\n)")
         try:
-          b.db.exec(db_sqlite.sql("DROP TABLE IF EXISTS \"" & tbl & "\""))
-          b.db.exec(db_sqlite.sql(schema))
+          discard b.exec("DROP TABLE IF EXISTS \"" & tbl & "\"")
+          discard b.exec(schema)
         except Exception as e:
           warn "Could not create table " & tbl & ": " & e.msg
           break
@@ -179,7 +176,7 @@ when defined(withMysql):
           if v == "": vals.add("NULL")
           else: vals.add("'" & v.replace("'", "''") & "'")
         try:
-          b.db.exec(db_sqlite.sql("INSERT INTO \"" & tbl & "\" VALUES(" & vals.join(",") & ")"))
+          discard b.exec("INSERT INTO \"" & tbl & "\" VALUES(" & vals.join(",") & ")")
           inc count
         except Exception as e:
           warn "Row insert failed in " & tbl & ": " & e.msg
